@@ -53,3 +53,12 @@ create table if not exists settings (
 alter table jobs add column if not exists fresh_adj integer not null default 0;
 alter table jobs add column if not exists final_score integer not null default 0;
 create index if not exists jobs_final_idx on jobs (final_score desc);
+-- Mode de travail tel que déclaré par la source (avant correction par la description) : base du rescore
+alter table jobs add column if not exists declared_work_mode text;
+-- Alerte P1 retenue pendant la plage de silence (20h-9h), envoyée à la fin de la plage
+alter table jobs add column if not exists notify_held_at timestamptz;
+-- Dates de candidature et de refus (status_updated_at est écrasé à chaque changement de statut)
+alter table jobs add column if not exists applied_at timestamptz;
+alter table jobs add column if not exists rejected_at timestamptz;
+update jobs set applied_at = status_updated_at where applied_at is null and status in ('applied', 'interview') and status_updated_at is not null;
+update jobs set rejected_at = status_updated_at where rejected_at is null and status = 'rejected' and status_updated_at is not null;

@@ -125,6 +125,8 @@ export const lever: Source = {
 };
 
 // ───────────── Ashby ─────────────
+const EUROPE =
+  /\b(france|germany|deutschland|spain|portugal|italy|netherlands|belgium|luxembourg|ireland|switzerland|austria|poland|sweden|denmark|norway|finland|czech|romania|greece|hungary|estonia|latvia|lithuania|croatia|bulgaria|slovakia|slovenia|europe)\b/i;
 interface AshbyJob {
   id: string;
   title: string;
@@ -132,6 +134,7 @@ interface AshbyJob {
   secondaryLocations?: Array<{ location?: string }>;
   isRemote?: boolean;
   workplaceType?: string;
+  address?: { postalAddress?: { addressCountry?: string } };
   publishedAt?: string;
   jobUrl: string;
   descriptionPlain?: string;
@@ -157,16 +160,27 @@ export const ashby: Source = {
       const { jobs } = await getJson<{ jobs: AshbyJob[] }>(
         `https://api.ashbyhq.com/posting-api/job-board/${c.slug}?includeCompensation=true`,
       );
+      // Liens publiés sur la page carrières de l'entreprise (quand la page Ashby est désactivée)
+      const careersHtml = c.careersUrl ? await fetch(c.careersUrl).then((r) => (r.ok ? r.text() : "")).catch(() => "") : "";
+      const jobUrl = (j: AshbyJob) => {
+        const u = c.jobUrl?.(j.title);
+        if (!u) return j.jobUrl;
+        return !careersHtml || careersHtml.includes(`"${new URL(u).pathname}"`) ? u : c.careersUrl!;
+      };
       return jobs
         .filter((j) => isTitleRelevant(j.title))
         .map((j) => {
           const salary = j.compensation?.summaryComponents?.find((s) => s.compensationType === "Salary");
           const locs = [j.location, ...(j.secondaryLocations ?? []).map((s) => s.location)].filter(Boolean);
           const wt = (j.workplaceType ?? "").toLowerCase();
+          // "Remote" sans précision : le pays de rattachement donné par Ashby dit souvent la vraie zone ("United States")
+          const country = j.address?.postalAddress?.addressCountry;
+          if (country && !EUROPE.test(country) && locs.length > 0 && locs.every((l) => /^\s*remote\s*$/i.test(l!)))
+            locs.splice(0, locs.length, `Remote - ${country}`);
           return {
             source: "ashby",
             externalId: `${c.slug}:${j.id}`,
-            url: j.jobUrl,
+            url: jobUrl(j),
             title: j.title,
             company: c.name,
             location: locs.join(" / ") || null,

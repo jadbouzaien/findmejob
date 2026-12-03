@@ -13,3 +13,5 @@ cvs/*.pdf
 cvs/src/data.mjs
 cvs/src/photo.jpg
 cvs/src/html
+cvs/archive
+cvs/letters

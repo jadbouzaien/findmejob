@@ -1,9 +1,10 @@
 import { migrate, sql, getSetting, setSetting } from "../lib/db";
 import { SOURCES } from "../sources";
 import { runSource } from "./pipeline";
-import { startTelegramPolling, sendDigest, sendText } from "../notify/telegram";
+import { startTelegramPolling, sendDigest, sendText, flushHeldAlerts, isQuietHours } from "../notify/telegram";
 import { env } from "../lib/env";
 import { refreshFreshness } from "../scoring/freshness";
+import { startApecBridge } from "./apecBridge";
 
 const DIGEST_HOURS = [9, 18];
 
@@ -15,6 +16,8 @@ async function main() {
   if (disabled.length) console.log(`   Désactivées : ${disabled.map((s) => s.label).join(", ")} (voir .env)`);
 
   void startTelegramPolling();
+  // APEC via l'extension navigateur (deux collectes par jour)
+  startApecBridge();
 
   // Fraîcheur : les offres vieillissent → score final et priorité recalculés
   await refreshFreshness();
@@ -23,6 +26,11 @@ async function main() {
   // Premier passage : on attend que toutes les sources aient tourné une fois pour envoyer un résumé
   const firstRun = new Set(active.map((s) => s.id));
   let anySeeding = false;
+
+  // Dernier passage de chaque source : un redémarrage ne doit pas refaire un appel trop tôt (ex : Remotive, 4/jour max)
+  const lastRuns = new Map(
+    (await sql<{ source: string; last_run_at: Date | null }[]>`select source, last_run_at from source_runs`).map((r) => [r.source, r.last_run_at]),
+  );
 
   active.forEach((source, i) => {
     const loop = async () => {
@@ -34,9 +42,24 @@ async function main() {
       }
       setTimeout(loop, source.intervalMin * 60_000);
     };
-    // Démarrages décalés pour ne pas tout lancer en même temps
-    setTimeout(loop, i * 3000);
+    // Démarrages décalés pour ne pas tout lancer en même temps, et pas avant la fin de l'intervalle depuis le dernier passage
+    const last = lastRuns.get(source.id);
+    const wait = last ? Math.max(0, last.getTime() + source.intervalMin * 60_000 - Date.now()) : 0;
+    if (wait > 0) {
+      firstRun.delete(source.id);
+      console.log(`   ${source.label} : prochain passage dans ${Math.ceil(wait / 60_000)} min`);
+    }
+    setTimeout(loop, wait + i * 3000);
   });
+
+  // Fin de la plage de silence : alertes de la nuit (aussi au démarrage, si le worker était arrêté à 9h)
+  const flush = async () => {
+    if (isQuietHours()) return;
+    const n = await flushHeldAlerts().catch((e) => (console.error("Alertes retenues:", e.message), 0));
+    if (n) console.log(`☀️ ${n} alerte(s) de la nuit envoyée(s)`);
+  };
+  await flush();
+  setInterval(flush, 60_000);
 
   // Récap P2 à 9h et 18h (heure de Paris)
   setInterval(async () => {

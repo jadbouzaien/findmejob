@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Find Me Job — APEC",
+  "version": "1.0.0",
+  "description": "Collecte les offres APEC depuis ton navigateur et les envoie au worker Find Me Job (127.0.0.1:3101).",
+  "host_permissions": ["http://127.0.0.1:3101/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Find Me Job : collecter les offres APEC" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.apec.fr/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

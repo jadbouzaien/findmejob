@@ -15,8 +15,9 @@ for (const r of rows) {
     title: r.title,
     company: r.company,
     location: r.location,
-    // le mode fourni par la source est conservé s'il était explicite
-    workMode: (r.work_mode as WorkMode) ?? "unknown",
+    // on repart du mode déclaré par la source (pas du mode déjà corrigé, sinon une correction ne peut plus être annulée).
+    // Offres anciennes sans mode déclaré : mode actuel, jusqu'à ce que la source les revoie.
+    workMode: ((r.declared_work_mode ?? r.work_mode) as WorkMode) ?? "unknown",
     description: r.description,
     salaryText: r.salary_text,
     salaryMin: r.salary_min_eur,

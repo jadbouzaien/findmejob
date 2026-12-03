@@ -16,6 +16,8 @@ Searching a dozen sites by hand, several times a day, takes a lot of time and st
    - the careers pages of about forty companies (through the public Greenhouse, Lever and Ashby APIs);
    - LinkedIn's public job listings;
    - France Travail (the French public employment service);
+  - Welcome to the Jungle, through its public sitemaps (the channel its robots.txt allows; its search pages are off-limits to bots);
+  - APEC (executive job board), collected twice a day (9:30 and 18:00) by a small browser extension: APEC is protected by DataDome, so the requests are made from my real browser and sent to the worker;
    - remote job boards (Remote OK, Remotive, Himalayas, We Work Remotely).
 2. **Cleanup.** It filters out irrelevant titles, merges duplicates posted on several sites, and fetches the description when a source doesn't provide it.
 3. **Fit score out of 100**, computed by an algorithm and explained line by line in the dashboard:
@@ -68,7 +70,7 @@ Searching a dozen sites by hand, several times a day, takes a lot of time and st
 
 ```mermaid
 flowchart LR
-  S[Sources<br/>ATS · LinkedIn · France Travail · remote boards] --> W[Worker]
+  S[Sources<br/>ATS · LinkedIn · France Travail · APEC · WTTJ · remote boards] --> W[Worker]
   W -->|filter · dedupe · score| DB[(PostgreSQL)]
   W -->|P1 instant · P2 digest| T[Telegram]
   DB --> D[Next.js dashboard]
@@ -83,7 +85,7 @@ config/
   companies.ts    companies tracked through their ATS
   letters.ts      hooks, achievements and skills used in cover letters
 src/
-  sources/        one connector per source (ATS, LinkedIn, France Travail, remote boards)
+  sources/        one connector per source (ATS, LinkedIn, France Travail, APEC, WTTJ, remote boards)
   scoring/        fit score, work mode, salary, freshness
   worker/         scheduling and ingestion pipeline
   notify/         Telegram bot (alerts, digests, /top and /stats commands)
@@ -91,6 +93,7 @@ src/
   app/            dashboard and API (Next.js)
   db/             SQL schema
 cvs/src/          CV template and build script (CV content is not published)
+extension/apec/   Chrome extension that collects APEC offers from the browser
 ```
 
 The scoring rules, labels and comments are written in French, since the tool is built for the French job market first.
@@ -117,7 +120,17 @@ Other commands:
 npm run once                 # one pass over every source, then exit
 npm run once -- linkedin     # a single source
 npm run rescore              # recompute every score after editing config/profile.ts
+npm run apec                 # APEC collection right now (opens the page, the extension does the rest)
 ```
+
+### APEC browser extension
+
+APEC blocks automated clients (DataDome), so it is collected from the browser instead:
+
+1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `extension/apec`.
+2. Keep the worker running: it listens on `127.0.0.1:3101` (localhost only, extension requests only).
+3. At 9:30 and 18:00 the worker opens the APEC search page in the browser (`APEC_BROWSER` to pick the app). The extension runs the searches from the page, then sends the offers to the worker, which scores them like any other source. Pass the APEC check if one shows up; the collection starts right after.
+4. If the page isn't opened within 20 minutes, a Telegram message links to it. Clicking the extension icon starts a collection at any time.
 
 ## Next steps
 

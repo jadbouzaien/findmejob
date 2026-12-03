@@ -157,6 +157,25 @@ interface WwrItem {
   description?: string;
 }
 
+/**
+ * WWR donne une région ("Anywhere in the World", "USA Only"…) ET parfois une liste de pays.
+ * Quand la liste existe, c'est elle qui fait foi : la région reste souvent "Anywhere in the World" par défaut.
+ * Sans la France dans la liste → "France non incluse" (exclu au scoring, cf. REMOTE_RESTRICTED).
+ */
+export function wwrLocation(region?: string | null, country?: string | null): string {
+  const countries = String(country ?? "")
+    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, "")
+    .replace(/\s*\([^)]*\)/g, "")
+    .split(/,|\band\b/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (!countries.length) return `Remote - ${region || "Anywhere"}`;
+  // France en tête : visible même quand la liste est tronquée
+  countries.sort((a, b) => Number(/^france$/i.test(b)) - Number(/^france$/i.test(a)));
+  const shown = countries.length > 8 ? `${countries.slice(0, 8).join(", ")}… (+${countries.length - 8})` : countries.join(", ");
+  return countries.some((c) => /^france$/i.test(c)) ? `Remote - ${shown}` : `Remote - ${shown} — France non incluse`;
+}
+
 export const weworkremotely: Source = {
   id: "weworkremotely",
   label: "We Work Remotely",
@@ -180,7 +199,7 @@ export const weworkremotely: Source = {
             url: it.link,
             title,
             company: company.trim(),
-            location: `Remote - ${[it.region, it.country].filter(Boolean).join(", ") || "Anywhere"}`,
+            location: wwrLocation(it.region, it.country),
             workMode: "remote",
             description: htmlToText(it.description),
             postedAt: it.pubDate ? new Date(it.pubDate) : null,

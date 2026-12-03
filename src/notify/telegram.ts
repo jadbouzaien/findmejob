@@ -2,8 +2,22 @@ import { sql, getSetting, setSetting } from "../lib/db";
 import { env } from "../lib/env";
 import { timeAgo, salaryLabel, MODE_LABEL, STATUS_LABEL, TRACK_LABEL } from "../lib/format";
 import { sleep } from "../lib/text";
+import { setJobStatus } from "../lib/status";
 
 const API = `https://api.telegram.org/bot${env.telegramToken}`;
+
+/** Plage de silence (heure de Paris) : pas d'alerte P1 de 20h à 9h ; elles partent toutes à 9h */
+export const QUIET_HOURS = { start: 20, end: 9 };
+
+export function parisHour(d = new Date()): number {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  return Number(parts.find((p) => p.type === "hour")?.value);
+}
+
+export function isQuietHours(d = new Date()): boolean {
+  const h = parisHour(d);
+  return QUIET_HOURS.start > QUIET_HOURS.end ? h >= QUIET_HOURS.start || h < QUIET_HOURS.end : h >= QUIET_HOURS.start && h < QUIET_HOURS.end;
+}
 const PRIO_EMOJI: Record<string, string> = { P1: "🔴", P2: "🟠", P3: "🟡" };
 const esc = (s: string | null | undefined) => (s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -92,11 +106,28 @@ export async function notifyJob(id: number): Promise<boolean> {
   }
 }
 
+/** Envoie les alertes retenues pendant la plage de silence (toujours pertinentes et pas encore traitées) */
+export async function flushHeldAlerts(): Promise<number> {
+  const rows = await sql<{ id: number }[]>`
+    select id from jobs
+    where notify_held_at is not null and notified_at is null and not excluded and duplicate_of is null and status = 'new'
+    order by final_score desc`;
+  if (rows.length) {
+    await sendText(`☀️ <b>${rows.length} alerte${rows.length > 1 ? "s" : ""} de la nuit</b> (retenue${rows.length > 1 ? "s" : ""} entre ${QUIET_HOURS.start}h et ${QUIET_HOURS.end}h)`).catch(() => {});
+    for (const r of rows) {
+      await notifyJob(r.id);
+      await sleep(400); // limite Telegram : ~1 message/s par conversation
+    }
+  }
+  await sql`update jobs set notify_held_at = null where notify_held_at is not null and (notified_at is not null or excluded or status <> 'new' or duplicate_of is not null)`;
+  return rows.length;
+}
+
 /** Récap des P2 non notifiées (appelé à 9h et 18h) */
 export async function sendDigest() {
   const rows = await sql<JobRow[]>`
     select * from jobs
-    where priority = 'P2' and notified_at is null and not from_seed and duplicate_of is null
+    where priority = 'P2' and not excluded and notified_at is null and notify_held_at is null and not from_seed and duplicate_of is null
       and not excluded and status = 'new' and first_seen_at > now() - interval '24 hours'
     order by final_score desc limit 15`;
   if (!rows.length) return;
@@ -172,7 +203,7 @@ export async function startTelegramPolling() {
         const cb = u.callback_query;
         if (cb?.data?.startsWith("st:") && cb.message && String(cb.message.chat.id) === owner) {
           const [, id, status] = cb.data.split(":");
-          await sql`update jobs set status = ${status}, status_updated_at = now() where id = ${Number(id)}`;
+          await setJobStatus(Number(id), status);
           await tg("answerCallbackQuery", { callback_query_id: cb.id, text: `→ ${STATUS_LABEL[status] ?? status}` });
           await tg("editMessageReplyMarkup", {
             chat_id: cb.message.chat.id,

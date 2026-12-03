@@ -11,6 +11,8 @@ const SOURCE_LABEL: Record<string, string> = {
   ashby: "Ashby",
   linkedin: "LinkedIn",
   francetravail: "France Travail",
+  apec: "APEC",
+  wttj: "Welcome to the Jungle",
   remoteok: "Remote OK",
   himalayas: "Himalayas",
   weworkremotely: "We Work Remotely",
@@ -23,9 +25,15 @@ type SortKey = "score" | "date";
 
 const OPEN_STATUSES = new Set(["new", "to_apply"]);
 const isFresh = (j: JobListItem, h: number) => Date.now() - new Date(j.first_seen_at).getTime() < h * 3600_000;
+// minuscules, sans accents : "societe" trouve "Société"
+const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const publishedAt = (j: JobListItem) => j.posted_at ?? j.first_seen_at;
 const fmtDate = (d: string) =>
   new Date(d).toLocaleString("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const fmtDay = (d: string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+/** Vue "Postulé" triée par date de candidature, vue "Refusé" par date de refus */
+const statusDate = (j: JobListItem, status: StatusFilter) =>
+  status === "rejected" ? j.rejected_at : status === "applied" || status === "interview" ? j.applied_at : null;
 
 export default function Dashboard({ initialJobs, initialSources }: { initialJobs: JobListItem[]; initialSources: SourceHealth[] }) {
   const [jobs, setJobs] = useState(initialJobs);
@@ -57,18 +65,23 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
   }, []);
 
   const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = norm(q.trim());
     const list = jobs.filter((j) => {
-      if (j.excluded !== showExcluded) return false;
-      if (!showExcluded && !j.priority) return false;
+      // Recherche : on cherche dans TOUTES les offres (postulées, refusées, exclues…), sans les autres filtres
+      if (needle) return norm(`${j.title} ${j.company} ${j.location}`).includes(needle);
+      // Une offre que tu as déjà traitée (à postuler, postulé, entretien…) reste visible même si le score l'exclut ensuite
+      const tracked = j.status !== "new";
+      if (!tracked && j.excluded !== showExcluded) return false;
+      if (!tracked && !showExcluded && !j.priority) return false;
       if (prio !== "all" && j.priority !== prio) return false;
       if (track !== "all" && j.track !== track) return false;
       if (mode !== "all" && j.work_mode !== mode) return false;
       if (status === "open" ? !OPEN_STATUSES.has(j.status) : status !== "all" && j.status !== status) return false;
       if (onlyNew && !isFresh(j, 24)) return false;
-      if (needle && !`${j.title} ${j.company} ${j.location}`.toLowerCase().includes(needle)) return false;
       return true;
     });
+    if (status === "applied" || status === "interview" || status === "rejected")
+      return list.sort((a, b) => +new Date(statusDate(b, status) ?? 0) - +new Date(statusDate(a, status) ?? 0));
     return list.sort((a, b) =>
       sort === "score"
         ? b.score - a.score || +new Date(publishedAt(b)) - +new Date(publishedAt(a))
@@ -84,12 +97,31 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
       P3: active.filter((j) => j.priority === "P3").length,
       fresh: active.filter((j) => isFresh(j, 24)).length,
       applied: jobs.filter((j) => j.status === "applied" || j.status === "interview").length,
+      rejected: jobs.filter((j) => j.status === "rejected").length,
     };
   }, [jobs]);
 
   async function updateStatus(id: number, newStatus: string) {
-    setJobs((js) => js.map((j) => (j.id === id ? { ...j, status: newStatus } : j)));
+    const now = new Date().toISOString();
+    setJobs((js) =>
+      js.map((j) =>
+        j.id === id
+          ? {
+              ...j,
+              status: newStatus,
+              applied_at: ["applied", "interview"].includes(newStatus) ? (j.applied_at ?? now) : j.applied_at,
+              rejected_at: newStatus === "rejected" ? (j.rejected_at ?? now) : ["new", "to_apply", "applied", "interview"].includes(newStatus) ? null : j.rejected_at,
+            }
+          : j,
+      ),
+    );
     await fetch(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ status: newStatus }) });
+  }
+
+  async function remove(j: JobListItem) {
+    if (!confirm(`Supprimer « ${j.title} » (${j.company ?? "?"}) ?\nElle ne sera plus affichée ni réimportée.`)) return;
+    setJobs((js) => js.filter((x) => x.id !== j.id));
+    await fetch(`/api/jobs/${j.id}`, { method: "DELETE" });
   }
 
   async function toggle(id: number) {
@@ -115,6 +147,7 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
           <Stat label="P3" value={stats.P3} cls="p3" onClick={() => setPrio(prio === "P3" ? "all" : "P3")} active={prio === "P3"} />
           <Stat label="Nouvelles 24h" value={stats.fresh} onClick={() => setOnlyNew(!onlyNew)} active={onlyNew} />
           <Stat label="Postulé" value={stats.applied} onClick={() => setStatus(status === "applied" ? "open" : "applied")} active={status === "applied"} />
+          <Stat label="Refusé" value={stats.rejected} cls="rej" onClick={() => setStatus(status === "rejected" ? "open" : "rejected")} active={status === "rejected"} />
         </div>
       </header>
 
@@ -167,7 +200,7 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
             <th style={{ width: 120 }}>Source</th>
             <th style={{ width: 150 }}>Publiée · Ajoutée</th>
             <th style={{ width: 130 }}>Statut</th>
-            <th style={{ width: 120 }}>Candidature</th>
+            <th style={{ width: 150 }}>Candidature</th>
           </tr>
         </thead>
         <tbody>
@@ -226,6 +259,12 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
                       </option>
                     ))}
                   </select>
+                  {j.applied_at && <div className="sdate" title={fmtDate(j.applied_at)}>Postulé le {fmtDay(j.applied_at)}</div>}
+                  {j.rejected_at && j.status === "rejected" && (
+                    <div className="sdate rej" title={fmtDate(j.rejected_at)}>
+                      Refusé le {fmtDay(j.rejected_at)}
+                    </div>
+                  )}
                 </td>
                 <td className="dl" onClick={(e) => e.stopPropagation()}>
                   {j.cv && (
@@ -236,6 +275,9 @@ export default function Dashboard({ initialJobs, initialSources }: { initialJobs
                   <a className="btn primary" href={`/api/jobs/${j.id}/letter`} download title="Générer la lettre de motivation">
                     Lettre
                   </a>
+                  <button className="btn del" onClick={() => remove(j)} title="Supprimer l'offre (ne sera pas réimportée)">
+                    🗑
+                  </button>
                 </td>
               </tr>
               {open === j.id && (
@@ -293,6 +335,56 @@ function Stat({ label, value, cls = "", onClick, active }: { label: string; valu
   );
 }
 
+/** Compétences : trouvées (+pts), absentes de l'offre (pts manqués), demandées mais hors de ton profil */
+function SkillLists({ d }: { d: NonNullable<JobListItem["score_details"]> }) {
+  const hits = d.skillHits ?? [];
+  const misses = d.skillMisses ?? [];
+  const off = d.offTechs ?? [];
+  const raw = hits.reduce((s, h) => s + h.pts, 0);
+  return (
+    <div className="skill-lists">
+      {hits.length > 0 && (
+        <div>
+          <div className="skill-title">
+            ✓ Trouvées dans l'offre ({raw} pts{raw > 25 ? ", plafonné à 25" : ""})
+          </div>
+          <div className="skills">
+            {hits.map((h) => (
+              <span key={h.label} className="hit">
+                {h.label} <b>+{h.pts}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {misses.length > 0 && !d.partialDescription && raw < 25 && (
+        <div>
+          <div className="skill-title">○ Tes compétences absentes de l'offre</div>
+          <div className="skills">
+            {misses.map((m) => (
+              <span key={m.label} className="miss">
+                {m.label} <b>{m.pts}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {off.length > 0 && (
+        <div>
+          <div className="skill-title">✗ Demandées, que tu n'as pas</div>
+          <div className="skills">
+            {off.map((t) => (
+              <span key={t} className="off">
+                {t}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Details({ job, description, loading }: { job: JobListItem; description: string | null | undefined; loading: boolean }) {
   const d = job.score_details;
   return (
@@ -309,16 +401,20 @@ function Details({ job, description, loading }: { job: JobListItem; description:
               Fit <b>{job.fit_score}</b> {job.fresh_adj >= 0 ? "+" : "−"} fraîcheur <b>{Math.abs(job.fresh_adj)}</b> = <b>{job.score}%</b>
             </div>
             {d.penalties.map((p) => (
-              <div key={p.label} className="pen">
-                −{p.pts} {p.label}
+              <div key={p.label} className={p.pts < 0 ? "pen bonus" : "pen"}>
+                {p.pts < 0 ? `+${-p.pts}` : `−${p.pts}`} {p.label}
               </div>
             ))}
-            {d.matchedSkills.length > 0 && (
-              <div className="skills">
-                {d.matchedSkills.map((s) => (
-                  <span key={s}>{s}</span>
-                ))}
-              </div>
+            {d.skillHits ? (
+              <SkillLists d={d} />
+            ) : (
+              d.matchedSkills.length > 0 && (
+                <div className="skills">
+                  {d.matchedSkills.map((s) => (
+                    <span key={s}>{s}</span>
+                  ))}
+                </div>
+              )
             )}
           </>
         )}
