@@ -27,6 +27,9 @@ export interface JobListItem {
     titlePts: number;
     skillsPts: number;
     matchedSkills: string[];
+    skillHits?: Array<{ label: string; pts: number }>;
+    skillMisses?: Array<{ label: string; pts: number }>;
+    offTechs?: string[];
     locationPts: number;
     locationNote: string;
     salaryPts: number;
@@ -36,6 +39,8 @@ export interface JobListItem {
     partialDescription: boolean;
   } | null;
   status: string;
+  applied_at: string | null;
+  rejected_at: string | null;
 }
 
 export interface SourceHealth {
@@ -50,12 +55,13 @@ export async function listJobs(): Promise<JobListItem[]> {
   const rows = await sql<JobListItem[]>`
     select id, source, url, title, company, location, work_mode, zone, salary_min_eur, salary_max_eur,
            posted_at, first_seen_at, also_on, final_score as score, score as fit_score, fresh_adj,
-           track, cv, priority, excluded, exclusion_reason, score_details, status
+           track, cv, priority, excluded, exclusion_reason, score_details, status, applied_at, rejected_at
     from jobs
     where duplicate_of is null
       and status <> 'deleted'
-      and final_score >= 45
-      and coalesce(posted_at, first_seen_at) > now() - interval '90 days'
+      -- tes candidatures restent listées quel que soit leur score ou leur âge
+      and (status in ('applied', 'interview', 'rejected', 'to_apply')
+           or (final_score >= 45 and coalesce(posted_at, first_seen_at) > now() - interval '90 days'))
     order by final_score desc, first_seen_at desc
     limit 2000`;
   return JSON.parse(JSON.stringify(rows));

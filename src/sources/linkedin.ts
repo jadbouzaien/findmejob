@@ -104,6 +104,8 @@ async function fetchDetail(id: string): Promise<{ description: string | null; cr
 }
 
 // "2,3" (remote ou hybride) : les deux te conviennent pour Toulon/Montpellier → on compte "hybride"
+// ⚠️ L'API publique (jobs-guest) ignore f_WT (constaté le 26/11/2026) : ce mode n'est qu'une hypothèse,
+// le score (detectWorkMode / scoreLocation) le vérifie dans l'annonce.
 const wtToMode = (wt?: string): WorkMode => (wt === "2" ? "remote" : wt === "2,3" ? "hybrid" : "unknown");
 
 let backoffUntil = 0;

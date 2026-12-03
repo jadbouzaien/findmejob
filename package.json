@@ -10,8 +10,10 @@
     "worker": "tsx src/worker/index.ts",
     "once": "tsx src/scripts/run-once.ts",
     "rescore": "tsx src/scripts/rescore.ts",
+    "apec": "curl -sf -X POST http://127.0.0.1:3101/apec/request > /dev/null && echo 'Collecte APEC demandée : la page s’ouvre dans le navigateur' || echo 'Worker injoignable : lance npm run worker'",
     "typecheck": "tsc --noEmit",
-    "cv": "node cvs/src/build.mjs"
+    "cv": "node cvs/src/build.mjs",
+    "add-job": "tsx src/scripts/add-job.ts"
   },
   "dependencies": {
     "cheerio": "^1.2.0",

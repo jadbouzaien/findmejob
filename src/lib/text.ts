@@ -29,6 +29,18 @@ export function stripAccents(s: string) {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "");
 }
 
+/**
+ * Nom principal de l'entreprise : LinkedIn ajoute souvent un complément que les autres sources n'ont pas
+ * ("N2JSoft, éditeur de N2F" sur LinkedIn, "N2JSoft" sur WTTJ).
+ */
+export function companyCore(company: string) {
+  return company
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .split(/\s*[,|]\s*|\s+[-–—]\s+/)[0]
+    .replace(/\s+(?:[ée]diteur|publisher|creator|cr[ée]ateur|maker)\s+(?:de|du|des|of)\s+.*$/i, "")
+    .trim();
+}
+
 /** Clé de dédoublonnage : entreprise + titre normalisés */
 export function dedupKey(company: string | null, title: string) {
   const norm = (s: string) =>
@@ -38,7 +50,7 @@ export function dedupKey(company: string | null, title: string) {
       .replace(/\b(sas|sa|inc|ltd|gmbh|llc|group|groupe)\b/g, " ")
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
-  return `${norm(company ?? "")}|${norm(title)}`;
+  return `${norm(companyCore(company ?? ""))}|${norm(title)}`;
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
