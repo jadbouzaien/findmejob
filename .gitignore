@@ -15,3 +15,9 @@ cvs/src/photo.jpg
 cvs/src/html
 cvs/archive
 cvs/letters
+
+# CV de Lukasz (données personnelles d’un tiers)
+cvs/lukasz
+
+# Faits confirmés par l’utilisateur (lettres, candidatures)
+FACTS.md
